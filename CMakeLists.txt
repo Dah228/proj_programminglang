@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.16)
+project(optimizer VERSION 0.1.0 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+add_library(objective src/objective.c)
+target_include_directories(objective PUBLIC include)
+if(UNIX)
+    target_link_libraries(objective PUBLIC m)
+endif()
+
+add_executable(optimizer src/main.c)
+target_link_libraries(optimizer PRIVATE objective)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(test_objective tests/test_objective.c)
+    target_link_libraries(test_objective PRIVATE objective)
+    add_test(NAME objective COMMAND test_objective)
+
+    foreach(case IN ITEMS midpoint odd_interval wide_interval invalid_interval reversed_interval invalid_budget
+            negative_budget fractional_budget oversized_budget nonfinite
+            malformed missing required duplicate unknown overflow help)
+        add_test(NAME cli_${case}
+            COMMAND ${CMAKE_COMMAND}
+                -DPROGRAM=$<TARGET_FILE:optimizer>
+                -DCASE=${case}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli.cmake)
+    endforeach()
+endif()
