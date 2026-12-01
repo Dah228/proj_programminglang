@@ -15,8 +15,11 @@ if(UNIX)
     target_link_libraries(objective PUBLIC m)
 endif()
 
+add_library(search src/search.c)
+target_link_libraries(search PUBLIC objective)
+
 add_executable(optimizer src/main.c)
-target_link_libraries(optimizer PRIVATE objective)
+target_link_libraries(optimizer PRIVATE search)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -24,7 +27,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_objective PRIVATE objective)
     add_test(NAME objective COMMAND test_objective)
 
-    foreach(case IN ITEMS midpoint odd_interval wide_interval invalid_interval reversed_interval invalid_budget
+    add_executable(test_search tests/test_search.c)
+    target_link_libraries(test_search PRIVATE search)
+    add_test(NAME search COMMAND test_search)
+
+    foreach(case IN ITEMS grid two_points odd_interval wide_interval invalid_interval reversed_interval invalid_budget
             negative_budget fractional_budget oversized_budget nonfinite
             malformed missing required duplicate unknown overflow help)
         add_test(NAME cli_${case}

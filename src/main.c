@@ -1,4 +1,4 @@
-#include "objective.h"
+#include "search.h"
 
 #include <errno.h>
 #include <math.h>
@@ -11,7 +11,9 @@ static void print_usage(FILE *stream, const char *program)
 {
     fprintf(stream,
             "Usage: %s --lower NUMBER --upper NUMBER --budget INTEGER\n"
-            "Measure f(x) = 1 - (x - 1)^2 at the interval midpoint.\n"
+            "Maximize f(x) = 1 - (x - 1)^2 using a uniform grid.\n"
+            "Visit points from left to right, including both endpoints.\n"
+            "With budget 1, measure only the midpoint.\n"
             "  --lower NUMBER    Finite lower bound\n"
             "  --upper NUMBER    Finite upper bound, greater than lower\n"
             "  --budget INTEGER  Positive maximum number of evaluations\n"
@@ -110,20 +112,23 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    /* Avoid overflow when the interval spans very large finite values. */
-    double midpoint = (lower < 0.0 && upper > 0.0)
-                          ? lower / 2.0 + upper / 2.0
-                          : lower + (upper - lower) / 2.0;
     Objective objective;
     objective_init(&objective, budget);
-    double value;
-    ObjectiveStatus status = objective_evaluate(&objective, midpoint, &value);
-    if (status != OBJECTIVE_OK) {
-        fprintf(stderr, "Error: objective evaluation failed (result is not finite).\n");
+    SearchResult result = {0};
+    SearchStatus status = grid_search(&objective, lower, upper, &result);
+    if (status != SEARCH_OK) {
+        if (status == SEARCH_ALLOCATION_FAILED) {
+            fprintf(stderr, "Error: cannot allocate observations for this budget.\n");
+        } else {
+            fprintf(stderr, "Error: grid search failed (objective result is not finite).\n");
+        }
+        search_result_free(&result);
         return EXIT_FAILURE;
     }
 
-    printf("objective=parabola\nx=%.17g\nvalue=%.17g\nevaluations=%zu\nbudget=%zu\n",
-           midpoint, value, objective.evaluations, objective.budget);
+    Observation best = result.observations[result.best_index];
+    printf("objective=parabola\nstrategy=grid\nx=%.17g\nvalue=%.17g\nevaluations=%zu\nbudget=%zu\n",
+           best.x, best.value, objective.evaluations, objective.budget);
+    search_result_free(&result);
     return EXIT_SUCCESS;
 }

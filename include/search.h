@@ -1,0 +1,35 @@
+#ifndef SEARCH_H
+#define SEARCH_H
+
+#include "objective.h"
+
+typedef struct {
+    double x;
+    double value;
+    double best_value;
+} Observation;
+
+typedef struct {
+    Observation *observations;
+    size_t count;
+    size_t best_index;
+} SearchResult;
+
+typedef enum {
+    SEARCH_OK,
+    SEARCH_INVALID_ARGUMENT,
+    SEARCH_BUDGET_EXHAUSTED,
+    SEARCH_ALLOCATION_FAILED,
+    SEARCH_EVALUATION_FAILED
+} SearchStatus;
+
+/* Use the remaining budget. Visit both endpoints from left to right when
+ * there are at least two measurements; otherwise measure the midpoint.
+ * Equal best values keep the first observation. Pass an empty result and
+ * call search_result_free afterwards, including after a failed search. */
+SearchStatus grid_search(Objective *objective, double lower, double upper,
+                         SearchResult *result);
+
+void search_result_free(SearchResult *result);
+
+#endif
