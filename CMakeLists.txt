@@ -18,6 +18,12 @@ endif()
 add_library(search src/search.c)
 target_link_libraries(search PUBLIC objective)
 
+add_library(linalg src/matrix.c src/linalg.c)
+target_include_directories(linalg PUBLIC include)
+if(UNIX)
+    target_link_libraries(linalg PUBLIC m)
+endif()
+
 add_executable(optimizer src/main.c)
 target_link_libraries(optimizer PRIVATE search)
 
@@ -30,6 +36,12 @@ if(BUILD_TESTING)
     add_executable(test_search tests/test_search.c)
     target_link_libraries(test_search PRIVATE search)
     add_test(NAME search COMMAND test_search)
+
+    foreach(case IN ITEMS storage cholesky triangular failures)
+        add_executable(test_${case} tests/test_${case}.c)
+        target_link_libraries(test_${case} PRIVATE linalg)
+        add_test(NAME ${case} COMMAND test_${case})
+    endforeach()
 
     foreach(case IN ITEMS grid two_points odd_interval wide_interval invalid_interval reversed_interval invalid_budget
             negative_budget fractional_budget oversized_budget nonfinite
