@@ -24,8 +24,11 @@ if(UNIX)
     target_link_libraries(linalg PUBLIC m)
 endif()
 
+add_library(gp src/gp.c)
+target_link_libraries(gp PUBLIC linalg)
+
 add_executable(optimizer src/main.c)
-target_link_libraries(optimizer PRIVATE search)
+target_link_libraries(optimizer PRIVATE search gp)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -37,6 +40,10 @@ if(BUILD_TESTING)
     target_link_libraries(test_search PRIVATE search)
     add_test(NAME search COMMAND test_search)
 
+    add_executable(test_gp tests/test_gp.c)
+    target_link_libraries(test_gp PRIVATE gp)
+    add_test(NAME gp COMMAND test_gp)
+
     foreach(case IN ITEMS storage cholesky triangular failures)
         add_executable(test_${case} tests/test_${case}.c)
         target_link_libraries(test_${case} PRIVATE linalg)
@@ -45,7 +52,8 @@ if(BUILD_TESTING)
 
     foreach(case IN ITEMS grid two_points odd_interval wide_interval invalid_interval reversed_interval invalid_budget
             negative_budget fractional_budget oversized_budget nonfinite
-            malformed missing required duplicate unknown overflow help)
+            malformed missing required duplicate unknown overflow help
+            gp_fit gp_parameters gp_invalid_scale gp_invalid_variance gp_duplicate_scale)
         add_test(NAME cli_${case}
             COMMAND ${CMAKE_COMMAND}
                 -DPROGRAM=$<TARGET_FILE:optimizer>

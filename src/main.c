@@ -1,4 +1,5 @@
 #include "search.h"
+#include "gp.h"
 
 #include <errno.h>
 #include <math.h>
@@ -17,6 +18,10 @@ static void print_usage(FILE *stream, const char *program)
             "  --lower NUMBER    Finite lower bound\n"
             "  --upper NUMBER    Finite upper bound, greater than lower\n"
             "  --budget INTEGER  Positive maximum number of evaluations\n"
+            "  --fit-gp          Fit a zero-mean RBF GP to the observations\n"
+            "  --length-scale N  Positive RBF length scale (default 1; enables GP fit)\n"
+            "  --kernel-variance N  Positive RBF variance (default 1; enables GP fit)\n"
+            "                    GP fitting uses diagonal jitter 1e-10\n"
             "  --help            Show this help\n",
             program);
 }
@@ -64,6 +69,10 @@ int main(int argc, char **argv)
     int have_lower = 0;
     int have_upper = 0;
     int have_budget = 0;
+    int fit_gp = 0;
+    int have_length_scale = 0;
+    int have_kernel_variance = 0;
+    GPParameters parameters = {1.0, 1.0, 1e-10};
 
     for (int i = 1; i < argc; i++) {
         const char *option = argv[i];
@@ -71,8 +80,13 @@ int main(int argc, char **argv)
             print_usage(stdout, argv[0]);
             return EXIT_SUCCESS;
         }
+        if (strcmp(option, "--fit-gp") == 0) {
+            fit_gp = 1;
+            continue;
+        }
         if (strcmp(option, "--lower") != 0 && strcmp(option, "--upper") != 0 &&
-            strcmp(option, "--budget") != 0) {
+            strcmp(option, "--budget") != 0 && strcmp(option, "--length-scale") != 0 &&
+            strcmp(option, "--kernel-variance") != 0) {
             fprintf(stderr, "Error: unknown option '%s'.\n", option);
             return EXIT_FAILURE;
         }
@@ -93,12 +107,22 @@ int main(int argc, char **argv)
                 return EXIT_FAILURE;
             }
             have_upper = 1;
-        } else {
+        } else if (strcmp(option, "--budget") == 0) {
             if (have_budget || !parse_budget(value, &budget)) {
                 fprintf(stderr, "Error: --budget requires one positive integer within size_t range.\n");
                 return EXIT_FAILURE;
             }
             have_budget = 1;
+        } else {
+            int is_scale = strcmp(option, "--length-scale") == 0;
+            int *have_option = is_scale ? &have_length_scale : &have_kernel_variance;
+            double *parameter = is_scale ? &parameters.length_scale : &parameters.kernel_variance;
+            if (*have_option || !parse_double(value, parameter) || *parameter <= 0.0) {
+                fprintf(stderr, "Error: %s requires one positive finite number.\n", option);
+                return EXIT_FAILURE;
+            }
+            *have_option = 1;
+            fit_gp = 1;
         }
     }
 
@@ -126,9 +150,24 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    GaussianProcess model = {0};
+    if (fit_gp) {
+        GPStatus fit_status = gp_fit(&model, result.observations, result.count, parameters);
+        if (fit_status != GP_OK) {
+            fprintf(stderr, "Error: GP fit failed (%s).\n",
+                    fit_status == GP_ALLOCATION_FAILED ? "insufficient memory" : "numerical error");
+            search_result_free(&result);
+            return EXIT_FAILURE;
+        }
+    }
     Observation best = result.observations[result.best_index];
     printf("objective=parabola\nstrategy=grid\nx=%.17g\nvalue=%.17g\nevaluations=%zu\nbudget=%zu\n",
            best.x, best.value, objective.evaluations, objective.budget);
+    if (fit_gp) {
+        printf("gp_observations=%zu\ngp_length_scale=%.17g\ngp_kernel_variance=%.17g\n",
+               model.count, model.parameters.length_scale, model.parameters.kernel_variance);
+    }
+    gp_free(&model);
     search_result_free(&result);
     return EXIT_SUCCESS;
 }
