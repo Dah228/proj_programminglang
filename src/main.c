@@ -1,5 +1,6 @@
 #include "search.h"
 #include "gp.h"
+#include "csv.h"
 
 #include <errno.h>
 #include <math.h>
@@ -22,6 +23,9 @@ static void print_usage(FILE *stream, const char *program)
             "  --length-scale N  Positive RBF length scale (default 1; enables GP fit)\n"
             "  --kernel-variance N  Positive RBF variance (default 1; enables GP fit)\n"
             "                    GP fitting uses diagonal jitter 1e-10\n"
+            "  --prediction-csv PATH  Write x,mean,stddev (enables GP fit)\n"
+            "  --prediction-points N  Prediction grid size (default 201)\n"
+            "  --observations-csv PATH  Write measured x,value\n"
             "  --help            Show this help\n",
             program);
 }
@@ -61,6 +65,41 @@ static int parse_budget(const char *text, size_t *value)
     return 1;
 }
 
+static int write_outputs(const SearchResult *result, const GaussianProcess *model,
+                          const char *prediction_path, const char *observations_path,
+                          double lower, double upper, size_t prediction_points)
+{
+    if (prediction_path != NULL) {
+        if (prediction_points > SIZE_MAX / sizeof(GPPrediction)) {
+            fprintf(stderr, "Error: prediction grid is too large.\n");
+            return 0;
+        }
+        GPPrediction *predictions = malloc(prediction_points * sizeof(*predictions));
+        if (predictions == NULL) {
+            fprintf(stderr, "Error: cannot allocate prediction grid.\n");
+            return 0;
+        }
+        GPStatus status = gp_predict_grid(model, lower, upper, prediction_points, predictions);
+        if (status != GP_OK) {
+            fprintf(stderr, "Error: GP prediction failed.\n");
+            free(predictions);
+            return 0;
+        }
+        int written = csv_write_predictions(prediction_path, predictions, prediction_points);
+        free(predictions);
+        if (!written) {
+            fprintf(stderr, "Error: cannot write prediction CSV '%s'.\n", prediction_path);
+            return 0;
+        }
+    }
+    if (observations_path != NULL &&
+        !csv_write_observations(observations_path, result->observations, result->count)) {
+        fprintf(stderr, "Error: cannot write observations CSV '%s'.\n", observations_path);
+        return 0;
+    }
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     double lower = 0.0;
@@ -73,6 +112,10 @@ int main(int argc, char **argv)
     int have_length_scale = 0;
     int have_kernel_variance = 0;
     GPParameters parameters = {1.0, 1.0, 1e-10};
+    const char *prediction_path = NULL;
+    const char *observations_path = NULL;
+    size_t prediction_points = 201;
+    int have_prediction_points = 0;
 
     for (int i = 1; i < argc; i++) {
         const char *option = argv[i];
@@ -86,7 +129,8 @@ int main(int argc, char **argv)
         }
         if (strcmp(option, "--lower") != 0 && strcmp(option, "--upper") != 0 &&
             strcmp(option, "--budget") != 0 && strcmp(option, "--length-scale") != 0 &&
-            strcmp(option, "--kernel-variance") != 0) {
+            strcmp(option, "--kernel-variance") != 0 && strcmp(option, "--prediction-csv") != 0 &&
+            strcmp(option, "--observations-csv") != 0 && strcmp(option, "--prediction-points") != 0) {
             fprintf(stderr, "Error: unknown option '%s'.\n", option);
             return EXIT_FAILURE;
         }
@@ -95,7 +139,24 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
         }
         const char *value = argv[++i];
-        if (strcmp(option, "--lower") == 0) {
+        if (strcmp(option, "--prediction-csv") == 0 || strcmp(option, "--observations-csv") == 0) {
+            int is_prediction = strcmp(option, "--prediction-csv") == 0;
+            const char **path = is_prediction ? &prediction_path : &observations_path;
+            if (*path != NULL || *value == '\0') {
+                fprintf(stderr, "Error: %s requires one nonempty path.\n", option);
+                return EXIT_FAILURE;
+            }
+            *path = value;
+            if (is_prediction) {
+                fit_gp = 1;
+            }
+        } else if (strcmp(option, "--prediction-points") == 0) {
+            if (have_prediction_points || !parse_budget(value, &prediction_points)) {
+                fprintf(stderr, "Error: --prediction-points requires one positive integer.\n");
+                return EXIT_FAILURE;
+            }
+            have_prediction_points = 1;
+        } else if (strcmp(option, "--lower") == 0) {
             if (have_lower || !parse_double(value, &lower)) {
                 fprintf(stderr, "Error: --lower requires one finite number.\n");
                 return EXIT_FAILURE;
@@ -135,6 +196,15 @@ int main(int argc, char **argv)
         fprintf(stderr, "Error: --lower must be less than --upper.\n");
         return EXIT_FAILURE;
     }
+    if (have_prediction_points && prediction_path == NULL) {
+        fprintf(stderr, "Error: --prediction-points requires --prediction-csv.\n");
+        return EXIT_FAILURE;
+    }
+    if (prediction_path != NULL && observations_path != NULL &&
+        strcmp(prediction_path, observations_path) == 0) {
+        fprintf(stderr, "Error: prediction and observation CSV paths must differ.\n");
+        return EXIT_FAILURE;
+    }
 
     Objective objective;
     objective_init(&objective, budget);
@@ -159,6 +229,12 @@ int main(int argc, char **argv)
             search_result_free(&result);
             return EXIT_FAILURE;
         }
+    }
+    if (!write_outputs(&result, &model, prediction_path, observations_path,
+                       lower, upper, prediction_points)) {
+        gp_free(&model);
+        search_result_free(&result);
+        return EXIT_FAILURE;
     }
     Observation best = result.observations[result.best_index];
     printf("objective=parabola\nstrategy=grid\nx=%.17g\nvalue=%.17g\nevaluations=%zu\nbudget=%zu\n",

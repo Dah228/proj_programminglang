@@ -27,8 +27,11 @@ endif()
 add_library(gp src/gp.c)
 target_link_libraries(gp PUBLIC linalg)
 
+add_library(csv src/csv.c)
+target_link_libraries(csv PUBLIC gp)
+
 add_executable(optimizer src/main.c)
-target_link_libraries(optimizer PRIVATE search gp)
+target_link_libraries(optimizer PRIVATE search gp csv)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -43,6 +46,15 @@ if(BUILD_TESTING)
     add_executable(test_gp tests/test_gp.c)
     target_link_libraries(test_gp PRIVATE gp)
     add_test(NAME gp COMMAND test_gp)
+
+    add_executable(test_prediction tests/test_prediction.c)
+    target_link_libraries(test_prediction PRIVATE gp search)
+    add_test(NAME prediction COMMAND test_prediction)
+
+    add_test(NAME csv_export
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:optimizer>
+            -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/csv-test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_csv.cmake)
 
     foreach(case IN ITEMS storage cholesky triangular failures)
         add_executable(test_${case} tests/test_${case}.c)

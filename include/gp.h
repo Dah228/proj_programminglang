@@ -26,6 +26,12 @@ typedef enum {
     GP_NUMERICAL_ERROR
 } GPStatus;
 
+typedef struct {
+    double x;
+    double mean;
+    double stddev;
+} GPPrediction;
+
 /* k(x, y) = variance * exp(-0.5 * ((x - y) / length_scale)^2).
  * Returns NAN for invalid parameters or nonfinite coordinates. */
 double gp_rbf_kernel(double x, double y, GPParameters parameters);
@@ -36,6 +42,17 @@ double gp_rbf_kernel(double x, double y, GPParameters parameters);
  * Coordinates and coefficients are copied; observations remain caller-owned. */
 GPStatus gp_fit(GaussianProcess *model, const Observation *observations,
                 size_t count, GPParameters parameters);
+
+/* Predict the latent function, without adding observation noise or jitter to
+ * the predictive variance. Outputs are written only on success and must be
+ * distinct. Prediction never evaluates the objective function. */
+GPStatus gp_predict(const GaussianProcess *model, double x, double *mean, double *stddev);
+
+/* Fill count caller-owned entries on an ascending grid including both bounds.
+ * With count == 1 use the midpoint. Workspace is reused across all points.
+ * On failure earlier entries may have been written. */
+GPStatus gp_predict_grid(const GaussianProcess *model, double lower, double upper,
+                         size_t count, GPPrediction *predictions);
 void gp_free(GaussianProcess *model);
 
 #endif

@@ -2,6 +2,7 @@
 #include "linalg.h"
 
 #include <math.h>
+#include <float.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -93,5 +94,89 @@ GPStatus gp_fit(GaussianProcess *model, const Observation *observations,
 cleanup:
     matrix_free(&covariance);
     gp_free(&fitted);
+    return status;
+}
+
+static int fitted_model(const GaussianProcess *model)
+{
+    return model != NULL && model->count > 0 && model->x != NULL && model->alpha != NULL &&
+           model->lower.data != NULL && model->lower.rows == model->count &&
+           model->lower.cols == model->count && valid_parameters(model->parameters) &&
+           model->count <= SIZE_MAX / model->count &&
+           model->count * model->count <= SIZE_MAX / sizeof(double) &&
+           model->count <= SIZE_MAX / (2 * sizeof(double));
+}
+
+static GPStatus predict_with_workspace(const GaussianProcess *model, double x,
+                                       double *workspace, double *mean, double *stddev)
+{
+    double *kernel = workspace;
+    double *solved = workspace + model->count;
+    for (size_t i = 0; i < model->count; i++) {
+        kernel[i] = gp_rbf_kernel(x, model->x[i], model->parameters);
+    }
+    if (solve_lower(&model->lower, kernel, solved) != LINALG_OK) {
+        return GP_NUMERICAL_ERROR;
+    }
+    double predicted_mean = dot_product(kernel, model->alpha, model->count);
+    double reduction = dot_product(solved, solved, model->count);
+    double prior = model->parameters.kernel_variance;
+    double variance = prior - reduction;
+    /* Cancellation at training points may leave a tiny negative variance. */
+    double tolerance = 64.0 * DBL_EPSILON * fmax(prior, reduction);
+    if (!isfinite(predicted_mean) || !isfinite(reduction) || variance < -tolerance) {
+        return GP_NUMERICAL_ERROR;
+    }
+    *mean = predicted_mean;
+    *stddev = sqrt(fmax(0.0, variance));
+    return GP_OK;
+}
+
+GPStatus gp_predict(const GaussianProcess *model, double x, double *mean, double *stddev)
+{
+    if (!fitted_model(model) || !isfinite(x) || mean == NULL || stddev == NULL || mean == stddev) {
+        return GP_INVALID_ARGUMENT;
+    }
+    double *workspace = malloc(2 * model->count * sizeof(*workspace));
+    if (workspace == NULL) {
+        return GP_ALLOCATION_FAILED;
+    }
+    GPStatus status = predict_with_workspace(model, x, workspace, mean, stddev);
+    free(workspace);
+    return status;
+}
+
+GPStatus gp_predict_grid(const GaussianProcess *model, double lower, double upper,
+                         size_t count, GPPrediction *predictions)
+{
+    if (!fitted_model(model) || predictions == NULL || count == 0 ||
+        count > SIZE_MAX / sizeof(*predictions) ||
+        !isfinite(lower) || !isfinite(upper) || lower >= upper) {
+        return GP_INVALID_ARGUMENT;
+    }
+    double *workspace = malloc(2 * model->count * sizeof(*workspace));
+    if (workspace == NULL) {
+        return GP_ALLOCATION_FAILED;
+    }
+    GPStatus status = GP_OK;
+    for (size_t i = 0; i < count; i++) {
+        double fraction = count == 1 ? 0.5 : (double)i / (double)(count - 1);
+        double x = lower < 0.0 && upper > 0.0
+                       ? (1.0 - fraction) * lower + fraction * upper
+                       : lower + fraction * (upper - lower);
+        if (count > 1 && i == 0) {
+            x = lower;
+        } else if (count > 1 && i == count - 1) {
+            x = upper;
+        }
+        double mean;
+        double stddev;
+        status = predict_with_workspace(model, x, workspace, &mean, &stddev);
+        if (status != GP_OK) {
+            break;
+        }
+        predictions[i] = (GPPrediction){x, mean, stddev};
+    }
+    free(workspace);
     return status;
 }
