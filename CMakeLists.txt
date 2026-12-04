@@ -30,8 +30,11 @@ target_link_libraries(gp PUBLIC linalg)
 add_library(csv src/csv.c)
 target_link_libraries(csv PUBLIC gp)
 
+add_library(ucb src/ucb.c)
+target_link_libraries(ucb PUBLIC gp search)
+
 add_executable(optimizer src/main.c)
-target_link_libraries(optimizer PRIVATE search gp csv)
+target_link_libraries(optimizer PRIVATE search gp csv ucb)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -50,6 +53,15 @@ if(BUILD_TESTING)
     add_executable(test_prediction tests/test_prediction.c)
     target_link_libraries(test_prediction PRIVATE gp search)
     add_test(NAME prediction COMMAND test_prediction)
+
+    add_executable(test_ucb tests/test_ucb.c)
+    target_link_libraries(test_ucb PRIVATE ucb)
+    add_test(NAME ucb COMMAND test_ucb)
+
+    add_test(NAME cli_ucb
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:optimizer>
+            -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/ucb-test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ucb.cmake)
 
     add_test(NAME csv_export
         COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:optimizer>

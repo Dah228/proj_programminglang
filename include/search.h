@@ -20,7 +20,9 @@ typedef enum {
     SEARCH_INVALID_ARGUMENT,
     SEARCH_BUDGET_EXHAUSTED,
     SEARCH_ALLOCATION_FAILED,
-    SEARCH_EVALUATION_FAILED
+    SEARCH_EVALUATION_FAILED,
+    SEARCH_MODEL_FAILED,
+    SEARCH_CANDIDATES_EXHAUSTED
 } SearchStatus;
 
 /* Use the remaining budget. Visit both endpoints from left to right when

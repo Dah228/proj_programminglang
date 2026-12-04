@@ -1,7 +1,9 @@
 #include "search.h"
 #include "gp.h"
 #include "csv.h"
+#include "ucb.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <stdint.h>
@@ -13,12 +15,16 @@ static void print_usage(FILE *stream, const char *program)
 {
     fprintf(stream,
             "Usage: %s --lower NUMBER --upper NUMBER --budget INTEGER\n"
-            "Maximize f(x) = 1 - (x - 1)^2 using a uniform grid.\n"
-            "Visit points from left to right, including both endpoints.\n"
-            "With budget 1, measure only the midpoint.\n"
+            "Maximize f(x) = 1 - (x - 1)^2 or manually measured values.\n"
+            "Grid visits both endpoints from left to right (budget 1: midpoint).\n"
             "  --lower NUMBER    Finite lower bound\n"
             "  --upper NUMBER    Finite upper bound, greater than lower\n"
             "  --budget INTEGER  Positive maximum number of evaluations\n"
+            "  --strategy NAME   grid (default) or ucb\n"
+            "  --initial-points N  Initial UCB measurements (default 3, capped by budget)\n"
+            "  --candidate-points N  UCB grid size (default 201, at least budget)\n"
+            "  --ucb-kappa N     Nonnegative exploration weight (default 2)\n"
+            "  --manual          Read finite function values from stdin\n"
             "  --fit-gp          Fit a zero-mean RBF GP to the observations\n"
             "  --length-scale N  Positive RBF length scale (default 1; enables GP fit)\n"
             "  --kernel-variance N  Positive RBF variance (default 1; enables GP fit)\n"
@@ -63,6 +69,51 @@ static int parse_budget(const char *text, size_t *value)
     }
     *value = parsed;
     return 1;
+}
+
+static int measure_manual(double x, double *value, void *context)
+{
+    (void)context;
+    char line[256];
+    for (;;) {
+        fprintf(stderr, "f(%.17g) = ", x);
+        fflush(stderr);
+        if (fgets(line, sizeof(line), stdin) == NULL) {
+            return 0;
+        }
+        if (strchr(line, '\n') == NULL && !feof(stdin)) {
+            int ch;
+            while ((ch = getchar()) != '\n' && ch != EOF) {
+            }
+            fprintf(stderr, "Enter one finite number.\n");
+            continue;
+        }
+        char *end;
+        errno = 0;
+        double parsed = strtod(line, &end);
+        int have_number = end != line;
+        while (isspace((unsigned char)*end)) {
+            end++;
+        }
+        if (have_number && *end == '\0' && errno != ERANGE && isfinite(parsed)) {
+            *value = parsed;
+            return 1;
+        }
+        fprintf(stderr, "Enter one finite number.\n");
+    }
+}
+
+static const char *search_error(SearchStatus status)
+{
+    switch (status) {
+    case SEARCH_ALLOCATION_FAILED: return "cannot allocate search buffers";
+    case SEARCH_INVALID_ARGUMENT: return "invalid search parameters or candidate grid";
+    case SEARCH_BUDGET_EXHAUSTED: return "measurement budget exhausted";
+    case SEARCH_MODEL_FAILED: return "GP fit, prediction or acquisition failed";
+    case SEARCH_CANDIDATES_EXHAUSTED: return "no unmeasured candidates remain";
+    case SEARCH_EVALUATION_FAILED: return "objective measurement failed or was not finite";
+    default: return "unknown search error";
+    }
 }
 
 static int write_outputs(const SearchResult *result, const GaussianProcess *model,
@@ -116,6 +167,13 @@ int main(int argc, char **argv)
     const char *observations_path = NULL;
     size_t prediction_points = 201;
     int have_prediction_points = 0;
+    const char *strategy = "grid";
+    int have_strategy = 0;
+    int manual = 0;
+    int have_initial_points = 0;
+    int have_candidate_points = 0;
+    int have_kappa = 0;
+    UCBParameters ucb = {3, 201, 2.0, {1.0, 1.0, 1e-10}};
 
     for (int i = 1; i < argc; i++) {
         const char *option = argv[i];
@@ -127,10 +185,16 @@ int main(int argc, char **argv)
             fit_gp = 1;
             continue;
         }
+        if (strcmp(option, "--manual") == 0) {
+            manual = 1;
+            continue;
+        }
         if (strcmp(option, "--lower") != 0 && strcmp(option, "--upper") != 0 &&
             strcmp(option, "--budget") != 0 && strcmp(option, "--length-scale") != 0 &&
             strcmp(option, "--kernel-variance") != 0 && strcmp(option, "--prediction-csv") != 0 &&
-            strcmp(option, "--observations-csv") != 0 && strcmp(option, "--prediction-points") != 0) {
+            strcmp(option, "--observations-csv") != 0 && strcmp(option, "--prediction-points") != 0 &&
+            strcmp(option, "--strategy") != 0 && strcmp(option, "--initial-points") != 0 &&
+            strcmp(option, "--candidate-points") != 0 && strcmp(option, "--ucb-kappa") != 0) {
             fprintf(stderr, "Error: unknown option '%s'.\n", option);
             return EXIT_FAILURE;
         }
@@ -139,7 +203,29 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
         }
         const char *value = argv[++i];
-        if (strcmp(option, "--prediction-csv") == 0 || strcmp(option, "--observations-csv") == 0) {
+        if (strcmp(option, "--strategy") == 0) {
+            if (have_strategy || (strcmp(value, "grid") != 0 && strcmp(value, "ucb") != 0)) {
+                fprintf(stderr, "Error: --strategy requires one of grid or ucb.\n");
+                return EXIT_FAILURE;
+            }
+            strategy = value;
+            have_strategy = 1;
+        } else if (strcmp(option, "--initial-points") == 0 || strcmp(option, "--candidate-points") == 0) {
+            int is_initial = strcmp(option, "--initial-points") == 0;
+            int *have = is_initial ? &have_initial_points : &have_candidate_points;
+            size_t *count = is_initial ? &ucb.initial_points : &ucb.candidate_points;
+            if (*have || !parse_budget(value, count)) {
+                fprintf(stderr, "Error: %s requires one positive integer.\n", option);
+                return EXIT_FAILURE;
+            }
+            *have = 1;
+        } else if (strcmp(option, "--ucb-kappa") == 0) {
+            if (have_kappa || !parse_double(value, &ucb.kappa) || ucb.kappa < 0.0) {
+                fprintf(stderr, "Error: --ucb-kappa requires one nonnegative finite number.\n");
+                return EXIT_FAILURE;
+            }
+            have_kappa = 1;
+        } else if (strcmp(option, "--prediction-csv") == 0 || strcmp(option, "--observations-csv") == 0) {
             int is_prediction = strcmp(option, "--prediction-csv") == 0;
             const char **path = is_prediction ? &prediction_path : &observations_path;
             if (*path != NULL || *value == '\0') {
@@ -205,17 +291,28 @@ int main(int argc, char **argv)
         fprintf(stderr, "Error: prediction and observation CSV paths must differ.\n");
         return EXIT_FAILURE;
     }
+    int use_ucb = strcmp(strategy, "ucb") == 0;
+    if (!use_ucb && (have_initial_points || have_candidate_points || have_kappa)) {
+        fprintf(stderr, "Error: UCB parameters require --strategy ucb.\n");
+        return EXIT_FAILURE;
+    }
+    if (use_ucb && ucb.candidate_points < budget) {
+        fprintf(stderr, "Error: --candidate-points must be at least --budget.\n");
+        return EXIT_FAILURE;
+    }
 
     Objective objective;
-    objective_init(&objective, budget);
+    if (manual) {
+        objective_init_custom(&objective, budget, measure_manual, NULL);
+    } else {
+        objective_init(&objective, budget);
+    }
     SearchResult result = {0};
-    SearchStatus status = grid_search(&objective, lower, upper, &result);
+    ucb.gp = parameters;
+    SearchStatus status = use_ucb ? ucb_search(&objective, lower, upper, ucb, &result)
+                                  : grid_search(&objective, lower, upper, &result);
     if (status != SEARCH_OK) {
-        if (status == SEARCH_ALLOCATION_FAILED) {
-            fprintf(stderr, "Error: cannot allocate observations for this budget.\n");
-        } else {
-            fprintf(stderr, "Error: grid search failed (objective result is not finite).\n");
-        }
+        fprintf(stderr, "Error: %s.\n", search_error(status));
         search_result_free(&result);
         return EXIT_FAILURE;
     }
@@ -237,8 +334,9 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     Observation best = result.observations[result.best_index];
-    printf("objective=parabola\nstrategy=grid\nx=%.17g\nvalue=%.17g\nevaluations=%zu\nbudget=%zu\n",
-           best.x, best.value, objective.evaluations, objective.budget);
+    printf("objective=%s\nstrategy=%s\nx=%.17g\nvalue=%.17g\nevaluations=%zu\nbudget=%zu\n",
+           manual ? "manual" : "parabola", strategy, best.x, best.value,
+           objective.evaluations, objective.budget);
     if (fit_gp) {
         printf("gp_observations=%zu\ngp_length_scale=%.17g\ngp_kernel_variance=%.17g\n",
                model.count, model.parameters.length_scale, model.parameters.kernel_variance);
