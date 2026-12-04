@@ -30,11 +30,17 @@ target_link_libraries(gp PUBLIC linalg)
 add_library(csv src/csv.c)
 target_link_libraries(csv PUBLIC gp)
 
+add_library(bayes src/bayes.c)
+target_link_libraries(bayes PUBLIC gp search)
+
 add_library(ucb src/ucb.c)
-target_link_libraries(ucb PUBLIC gp search)
+target_link_libraries(ucb PUBLIC bayes)
+
+add_library(ei src/ei.c)
+target_link_libraries(ei PUBLIC bayes)
 
 add_executable(optimizer src/main.c)
-target_link_libraries(optimizer PRIVATE search gp csv ucb)
+target_link_libraries(optimizer PRIVATE search gp csv ucb ei)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -57,6 +63,15 @@ if(BUILD_TESTING)
     add_executable(test_ucb tests/test_ucb.c)
     target_link_libraries(test_ucb PRIVATE ucb)
     add_test(NAME ucb COMMAND test_ucb)
+
+    add_executable(test_ei tests/test_ei.c)
+    target_link_libraries(test_ei PRIVATE ei ucb)
+    add_test(NAME ei COMMAND test_ei)
+
+    add_test(NAME cli_ei
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:optimizer>
+            -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/ei-test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ei.cmake)
 
     add_test(NAME cli_ucb
         COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:optimizer>

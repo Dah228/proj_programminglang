@@ -2,6 +2,7 @@
 #include "gp.h"
 #include "csv.h"
 #include "ucb.h"
+#include "ei.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -20,10 +21,11 @@ static void print_usage(FILE *stream, const char *program)
             "  --lower NUMBER    Finite lower bound\n"
             "  --upper NUMBER    Finite upper bound, greater than lower\n"
             "  --budget INTEGER  Positive maximum number of evaluations\n"
-            "  --strategy NAME   grid (default) or ucb\n"
-            "  --initial-points N  Initial UCB measurements (default 3, capped by budget)\n"
-            "  --candidate-points N  UCB grid size (default 201, at least budget)\n"
+            "  --strategy NAME   grid (default), ucb or ei\n"
+            "  --initial-points N  Initial UCB/EI measurements (default 3, capped by budget)\n"
+            "  --candidate-points N  UCB/EI grid size (default 201, at least budget)\n"
             "  --ucb-kappa N     Nonnegative exploration weight (default 2)\n"
+            "  --ei-xi N         Nonnegative improvement margin (default 0)\n"
             "  --manual          Read finite function values from stdin\n"
             "  --fit-gp          Fit a zero-mean RBF GP to the observations\n"
             "  --length-scale N  Positive RBF length scale (default 1; enables GP fit)\n"
@@ -173,6 +175,8 @@ int main(int argc, char **argv)
     int have_initial_points = 0;
     int have_candidate_points = 0;
     int have_kappa = 0;
+    int have_xi = 0;
+    double xi = 0.0;
     UCBParameters ucb = {3, 201, 2.0, {1.0, 1.0, 1e-10}};
 
     for (int i = 1; i < argc; i++) {
@@ -194,7 +198,8 @@ int main(int argc, char **argv)
             strcmp(option, "--kernel-variance") != 0 && strcmp(option, "--prediction-csv") != 0 &&
             strcmp(option, "--observations-csv") != 0 && strcmp(option, "--prediction-points") != 0 &&
             strcmp(option, "--strategy") != 0 && strcmp(option, "--initial-points") != 0 &&
-            strcmp(option, "--candidate-points") != 0 && strcmp(option, "--ucb-kappa") != 0) {
+            strcmp(option, "--candidate-points") != 0 && strcmp(option, "--ucb-kappa") != 0 &&
+            strcmp(option, "--ei-xi") != 0) {
             fprintf(stderr, "Error: unknown option '%s'.\n", option);
             return EXIT_FAILURE;
         }
@@ -204,8 +209,9 @@ int main(int argc, char **argv)
         }
         const char *value = argv[++i];
         if (strcmp(option, "--strategy") == 0) {
-            if (have_strategy || (strcmp(value, "grid") != 0 && strcmp(value, "ucb") != 0)) {
-                fprintf(stderr, "Error: --strategy requires one of grid or ucb.\n");
+            if (have_strategy || (strcmp(value, "grid") != 0 && strcmp(value, "ucb") != 0 &&
+                                  strcmp(value, "ei") != 0)) {
+                fprintf(stderr, "Error: --strategy requires one of grid, ucb or ei.\n");
                 return EXIT_FAILURE;
             }
             strategy = value;
@@ -219,6 +225,12 @@ int main(int argc, char **argv)
                 return EXIT_FAILURE;
             }
             *have = 1;
+        } else if (strcmp(option, "--ei-xi") == 0) {
+            if (have_xi || !parse_double(value, &xi) || xi < 0.0) {
+                fprintf(stderr, "Error: --ei-xi requires one nonnegative finite number.\n");
+                return EXIT_FAILURE;
+            }
+            have_xi = 1;
         } else if (strcmp(option, "--ucb-kappa") == 0) {
             if (have_kappa || !parse_double(value, &ucb.kappa) || ucb.kappa < 0.0) {
                 fprintf(stderr, "Error: --ucb-kappa requires one nonnegative finite number.\n");
@@ -292,11 +304,16 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     int use_ucb = strcmp(strategy, "ucb") == 0;
-    if (!use_ucb && (have_initial_points || have_candidate_points || have_kappa)) {
-        fprintf(stderr, "Error: UCB parameters require --strategy ucb.\n");
+    int use_ei = strcmp(strategy, "ei") == 0;
+    if (!use_ucb && !use_ei && (have_initial_points || have_candidate_points)) {
+        fprintf(stderr, "Error: candidate and initial points require --strategy ucb or ei.\n");
         return EXIT_FAILURE;
     }
-    if (use_ucb && ucb.candidate_points < budget) {
+    if ((have_kappa && !use_ucb) || (have_xi && !use_ei)) {
+        fprintf(stderr, "Error: --ucb-kappa requires ucb; --ei-xi requires ei.\n");
+        return EXIT_FAILURE;
+    }
+    if ((use_ucb || use_ei) && ucb.candidate_points < budget) {
         fprintf(stderr, "Error: --candidate-points must be at least --budget.\n");
         return EXIT_FAILURE;
     }
@@ -309,8 +326,15 @@ int main(int argc, char **argv)
     }
     SearchResult result = {0};
     ucb.gp = parameters;
-    SearchStatus status = use_ucb ? ucb_search(&objective, lower, upper, ucb, &result)
-                                  : grid_search(&objective, lower, upper, &result);
+    SearchStatus status;
+    if (use_ei) {
+        EIParameters ei = {ucb.initial_points, ucb.candidate_points, xi, parameters};
+        status = ei_search(&objective, lower, upper, ei, &result);
+    } else if (use_ucb) {
+        status = ucb_search(&objective, lower, upper, ucb, &result);
+    } else {
+        status = grid_search(&objective, lower, upper, &result);
+    }
     if (status != SEARCH_OK) {
         fprintf(stderr, "Error: %s.\n", search_error(status));
         search_result_free(&result);
