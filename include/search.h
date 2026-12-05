@@ -2,6 +2,7 @@
 #define SEARCH_H
 
 #include "objective.h"
+#include <stdint.h>
 
 typedef struct {
     double x;
@@ -31,6 +32,13 @@ typedef enum {
  * call search_result_free afterwards, including after a failed search. */
 SearchStatus grid_search(Objective *objective, double lower, double upper,
                          SearchResult *result);
+
+/* Uniform sampling with replacement in [lower, upper), using SplitMix64 and
+ * the high 53 bits of each output. The same seed gives the same coordinates
+ * across runs, independently of libc rand(). Seed 0 is valid.
+ * Use the remaining budget; free the result even after failure. */
+SearchStatus random_search(Objective *objective, double lower, double upper,
+                           uint64_t seed, SearchResult *result);
 
 void search_result_free(SearchResult *result);
 

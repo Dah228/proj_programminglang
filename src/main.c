@@ -6,6 +6,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -16,12 +17,15 @@ static void print_usage(FILE *stream, const char *program)
 {
     fprintf(stream,
             "Usage: %s --lower NUMBER --upper NUMBER --budget INTEGER\n"
-            "Maximize f(x) = 1 - (x - 1)^2 or manually measured values.\n"
+            "Maximize a built-in benchmark or manually measured values.\n"
             "Grid visits both endpoints from left to right (budget 1: midpoint).\n"
             "  --lower NUMBER    Finite lower bound\n"
             "  --upper NUMBER    Finite upper bound, greater than lower\n"
             "  --budget INTEGER  Positive maximum number of evaluations\n"
-            "  --strategy NAME   grid (default), ucb or ei\n"
+            "  --objective NAME  parabola (default), narrow or multimodal\n"
+            "                    All built-in global maxima lie in [-2, 4]\n"
+            "  --strategy NAME   grid (default), random, ucb or ei\n"
+            "  --seed INTEGER    Random seed, uint64 including 0 (default 0)\n"
             "  --initial-points N  Initial UCB/EI measurements (default 3, capped by budget)\n"
             "  --candidate-points N  UCB/EI grid size (default 201, at least budget)\n"
             "  --ucb-kappa N     Nonnegative exploration weight (default 2)\n"
@@ -68,6 +72,26 @@ static int parse_budget(const char *text, size_t *value)
     }
     if (parsed == 0) {
         return 0;
+    }
+    *value = parsed;
+    return 1;
+}
+
+static int parse_seed(const char *text, uint64_t *value)
+{
+    uint64_t parsed = 0;
+    if (*text == '\0') {
+        return 0;
+    }
+    for (const char *p = text; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') {
+            return 0;
+        }
+        uint64_t digit = (uint64_t)(*p - '0');
+        if (parsed > (UINT64_MAX - digit) / 10) {
+            return 0;
+        }
+        parsed = parsed * 10 + digit;
     }
     *value = parsed;
     return 1;
@@ -177,6 +201,10 @@ int main(int argc, char **argv)
     int have_kappa = 0;
     int have_xi = 0;
     double xi = 0.0;
+    const ObjectiveDefinition *definition = objective_lookup("parabola");
+    int have_objective = 0;
+    uint64_t seed = 0;
+    int have_seed = 0;
     UCBParameters ucb = {3, 201, 2.0, {1.0, 1.0, 1e-10}};
 
     for (int i = 1; i < argc; i++) {
@@ -199,7 +227,8 @@ int main(int argc, char **argv)
             strcmp(option, "--observations-csv") != 0 && strcmp(option, "--prediction-points") != 0 &&
             strcmp(option, "--strategy") != 0 && strcmp(option, "--initial-points") != 0 &&
             strcmp(option, "--candidate-points") != 0 && strcmp(option, "--ucb-kappa") != 0 &&
-            strcmp(option, "--ei-xi") != 0) {
+            strcmp(option, "--ei-xi") != 0 && strcmp(option, "--seed") != 0 &&
+            strcmp(option, "--objective") != 0) {
             fprintf(stderr, "Error: unknown option '%s'.\n", option);
             return EXIT_FAILURE;
         }
@@ -208,10 +237,24 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
         }
         const char *value = argv[++i];
-        if (strcmp(option, "--strategy") == 0) {
+        if (strcmp(option, "--objective") == 0) {
+            const ObjectiveDefinition *selected = objective_lookup(value);
+            if (have_objective || selected == NULL) {
+                fprintf(stderr, "Error: --objective requires one of parabola, narrow or multimodal.\n");
+                return EXIT_FAILURE;
+            }
+            definition = selected;
+            have_objective = 1;
+        } else if (strcmp(option, "--seed") == 0) {
+            if (have_seed || !parse_seed(value, &seed)) {
+                fprintf(stderr, "Error: --seed requires one integer in uint64 range, including 0.\n");
+                return EXIT_FAILURE;
+            }
+            have_seed = 1;
+        } else if (strcmp(option, "--strategy") == 0) {
             if (have_strategy || (strcmp(value, "grid") != 0 && strcmp(value, "ucb") != 0 &&
-                                  strcmp(value, "ei") != 0)) {
-                fprintf(stderr, "Error: --strategy requires one of grid, ucb or ei.\n");
+                                  strcmp(value, "ei") != 0 && strcmp(value, "random") != 0)) {
+                fprintf(stderr, "Error: --strategy requires one of grid, random, ucb or ei.\n");
                 return EXIT_FAILURE;
             }
             strategy = value;
@@ -305,6 +348,15 @@ int main(int argc, char **argv)
     }
     int use_ucb = strcmp(strategy, "ucb") == 0;
     int use_ei = strcmp(strategy, "ei") == 0;
+    int use_random = strcmp(strategy, "random") == 0;
+    if (have_seed && !use_random) {
+        fprintf(stderr, "Error: --seed requires --strategy random.\n");
+        return EXIT_FAILURE;
+    }
+    if (manual && have_objective) {
+        fprintf(stderr, "Error: --manual and --objective cannot be combined.\n");
+        return EXIT_FAILURE;
+    }
     if (!use_ucb && !use_ei && (have_initial_points || have_candidate_points)) {
         fprintf(stderr, "Error: candidate and initial points require --strategy ucb or ei.\n");
         return EXIT_FAILURE;
@@ -322,7 +374,7 @@ int main(int argc, char **argv)
     if (manual) {
         objective_init_custom(&objective, budget, measure_manual, NULL);
     } else {
-        objective_init(&objective, budget);
+        objective_init_custom(&objective, budget, definition->function, NULL);
     }
     SearchResult result = {0};
     ucb.gp = parameters;
@@ -332,6 +384,8 @@ int main(int argc, char **argv)
         status = ei_search(&objective, lower, upper, ei, &result);
     } else if (use_ucb) {
         status = ucb_search(&objective, lower, upper, ucb, &result);
+    } else if (use_random) {
+        status = random_search(&objective, lower, upper, seed, &result);
     } else {
         status = grid_search(&objective, lower, upper, &result);
     }
@@ -359,8 +413,11 @@ int main(int argc, char **argv)
     }
     Observation best = result.observations[result.best_index];
     printf("objective=%s\nstrategy=%s\nx=%.17g\nvalue=%.17g\nevaluations=%zu\nbudget=%zu\n",
-           manual ? "manual" : "parabola", strategy, best.x, best.value,
+           manual ? "manual" : definition->name, strategy, best.x, best.value,
            objective.evaluations, objective.budget);
+    if (use_random) {
+        printf("seed=%" PRIu64 "\n", seed);
+    }
     if (fit_gp) {
         printf("gp_observations=%zu\ngp_length_scale=%.17g\ngp_kernel_variance=%.17g\n",
                model.count, model.parameters.length_scale, model.parameters.kernel_variance);

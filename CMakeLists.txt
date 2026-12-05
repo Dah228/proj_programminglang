@@ -15,7 +15,7 @@ if(UNIX)
     target_link_libraries(objective PUBLIC m)
 endif()
 
-add_library(search src/search.c)
+add_library(search src/search.c src/random.c)
 target_link_libraries(search PUBLIC objective)
 
 add_library(linalg src/matrix.c src/linalg.c)
@@ -51,6 +51,19 @@ if(BUILD_TESTING)
     add_executable(test_search tests/test_search.c)
     target_link_libraries(test_search PRIVATE search)
     add_test(NAME search COMMAND test_search)
+
+    add_executable(test_random tests/test_random.c)
+    target_link_libraries(test_random PRIVATE search)
+    add_test(NAME random COMMAND test_random)
+
+    add_executable(test_benchmarks tests/test_benchmarks.c)
+    target_link_libraries(test_benchmarks PRIVATE ei ucb)
+    add_test(NAME benchmarks COMMAND test_benchmarks)
+
+    add_test(NAME cli_benchmarks
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:optimizer>
+            -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/benchmark-test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_benchmarks.cmake)
 
     add_executable(test_gp tests/test_gp.c)
     target_link_libraries(test_gp PRIVATE gp)
