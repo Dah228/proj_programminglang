@@ -64,6 +64,13 @@ target_link_libraries(optimizer PRIVATE search gp csv ucb ei)
 
 include(CTest)
 if(BUILD_TESTING)
+    if(UNIX)
+        add_test(NAME experiments
+            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_experiments.sh
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_experiments.sh
+                $<TARGET_FILE:optimizer> ${CMAKE_CURRENT_BINARY_DIR}/experiments-test)
+    endif()
+
     add_executable(test_dot tests/test_dot.c)
     target_link_libraries(test_dot PRIVATE linalg)
     add_test(NAME dot COMMAND test_dot)
