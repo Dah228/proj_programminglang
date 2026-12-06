@@ -10,15 +10,6 @@ static int valid_square(const Matrix *matrix)
            matrix->rows * matrix->cols <= SIZE_MAX / sizeof(double);
 }
 
-double dot_product(const double *a, const double *b, size_t count)
-{
-    double sum = 0.0;
-    for (size_t i = 0; i < count; i++) {
-        sum += a[i] * b[i];
-    }
-    return sum;
-}
-
 LinalgStatus cholesky_factor(const Matrix *matrix, Matrix *lower)
 {
     if (!valid_square(matrix) || !valid_square(lower) || matrix->rows != lower->rows ||

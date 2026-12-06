@@ -11,8 +11,15 @@ typedef enum {
     LINALG_NONFINITE
 } LinalgStatus;
 
-/* For count > 0, both arrays must contain at least count elements. */
+/* For count > 0, both arrays must contain at least count elements. Count 0
+ * permits NULL pointers. Vector alignment is not required.
+ * dot_product uses the CMake-selected backend (DOT_BACKEND=C or SSE2). */
 double dot_product(const double *a, const double *b, size_t count);
+double dot_product_c(const double *a, const double *b, size_t count);
+#ifdef OPTIMIZER_HAVE_SSE2
+/* Available in Linux x86-64 SSE2 builds. Summation order differs from C. */
+double dot_product_sse2(const double *a, const double *b, size_t count);
+#endif
 
 /* Factor A = L L^T. A and L must be distinct, equally sized square matrices.
  * A must be finite and symmetric (relative tolerance 1e-12).
