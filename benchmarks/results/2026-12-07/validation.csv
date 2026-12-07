@@ -1,0 +1,9 @@
+compiler,backend,mode,status
+gcc,C,Release,PASS
+gcc,C,ASan+UBSan,PASS
+gcc,SSE2,Release,PASS
+gcc,SSE2,ASan+UBSan,PASS
+clang,C,Release,PASS
+clang,C,ASan+UBSan,PASS
+clang,SSE2,Release,PASS
+clang,SSE2,ASan+UBSan,PASS
