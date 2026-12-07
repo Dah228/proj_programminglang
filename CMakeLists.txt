@@ -65,6 +65,15 @@ target_link_libraries(optimizer PRIVATE search gp csv ucb ei)
 include(CTest)
 if(BUILD_TESTING)
     if(UNIX)
+        find_program(GNUPLOT_EXECUTABLE NAMES gnuplot)
+        if(GNUPLOT_EXECUTABLE)
+            add_test(NAME plots
+                COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_plots.sh
+                    $<TARGET_FILE:optimizer> ${CMAKE_CURRENT_SOURCE_DIR}/scripts
+                    ${GNUPLOT_EXECUTABLE} ${CMAKE_CURRENT_BINARY_DIR}/plots-test)
+        else()
+            message(STATUS "gnuplot not found: plot rendering test is disabled")
+        endif()
         add_test(NAME experiments
             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_experiments.sh
                 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_experiments.sh
